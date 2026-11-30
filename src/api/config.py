@@ -87,15 +87,26 @@ class Settings:
     sku_task_timeout_seconds: float = 180.0
     default_sku_policy: SkuPolicy = SkuPolicy()
     sku_client_keys: tuple[SkuClientKey, ...] = ()
+    env_default_sku_policy: SkuPolicy | None = None
+    env_sku_client_keys: tuple[SkuClientKey, ...] | None = None
     console_cookie_upload: bool = False
 
     @property
     def sku_policies(self) -> dict[str, SkuPolicy]:
-        return {"default": self.default_sku_policy, **{client.name: client.policy for client in self.sku_client_keys}}
+        return {
+            "default": self.default_sku_policy,
+            **{client.queue_identity: client.policy for client in self.sku_client_keys if client.enabled},
+        }
 
     def __post_init__(self) -> None:
         secrets = {self.search_api_key, self.cookie_upload_api_key}
+        names: set[str] = set()
         for client in self.sku_client_keys:
+            if not client.name or client.name == "default":
+                raise ConfigurationError("SKU 客户端名称不能为空且不能为 default")
+            if client.name in names:
+                raise ConfigurationError(f"SKU 客户端名称重复: {client.name}")
+            names.add(client.name)
             if client.secret in secrets:
                 raise ConfigurationError("SKU 专用 Key 必须互不相同，且不能与现有 API Key 重复")
             secrets.add(client.secret)
@@ -149,6 +160,8 @@ class Settings:
         return cls(
             default_sku_policy=default_sku_policy,
             sku_client_keys=sku_client_keys,
+            env_default_sku_policy=default_sku_policy,
+            env_sku_client_keys=sku_client_keys,
             console_cookie_upload=os.getenv("CONSOLE_COOKIE_UPLOAD", "0").strip() == "1",
             cookie_upload_api_key=_required_secret("COOKIE_UPLOAD_API_KEY"),
             search_api_key=_required_secret("SEARCH_API_KEY"),

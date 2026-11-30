@@ -305,7 +305,22 @@ class UnifiedQueueApiTests(unittest.IsolatedAsyncioTestCase):
         tasks = listed.json()["tasks"]
         self.assertEqual([task["task_id"] for task in tasks], [upload, sku])
         self.assertEqual({task["status"] for task in tasks}, {"queued"})
+        origin = str(self.client.base_url).rstrip('/')
+        self.assertEqual((await self.client.get("/queue", follow_redirects=False)).status_code, 303)
+        login = await self.client.post("/login", data={"password": fixtures.SEARCH_KEY},
+                                       headers={"Origin": origin}, follow_redirects=False)
+        self.assertEqual(login.status_code, 303)
         self.assertEqual((await self.client.get("/queue")).status_code, 200)
+        browser = {"X-Workspace-Request": "1"}
+        self.assertEqual((await self.client.get(QUEUE, headers=browser)).status_code, 200)
+        self.assertEqual((await self.client.get("/api/v1/console/config", headers=browser)).status_code, 200)
+        self.assertEqual((await self.client.get("/api/v1/keys", headers=browser)).status_code, 200)
+        self.assertEqual((await self.client.get(QUEUE)).status_code, 401)
+        self.assertEqual((await self.client.get(SKU + "/missing", headers=browser)).status_code, 401)
+        self.assertEqual((await self.client.get(QUEUE, headers={**browser, "X-API-Key": "bad"})).status_code, 401)
+        for headers in (browser, {**browser, "Origin": "https://other.test"}):
+            self.assertEqual((await self.client.post(QUEUE + "/resume", headers=headers)).status_code, 401)
+        self.assertEqual((await self.client.post(QUEUE + "/resume", headers={**browser, "Origin": origin})).status_code, 200)
 
         cancelled = await self.client.post(
             "/api/v1/queue/cancel", headers=HEADERS,

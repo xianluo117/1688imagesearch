@@ -3,8 +3,8 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
-from fastapi import FastAPI, Header, HTTPException, Request, status
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from image_search.errors import AuthenticationError, ProtocolError
 
@@ -35,11 +35,13 @@ from .queue_api import router as queue_router, scheduler_status
 from .queue_page import QUEUE_PAGE
 from .product_test import router as product_test_router
 from .account_periodic_test import AccountPeriodicTestService, router as periodic_test_router
+from .keys_api import router as keys_router, load_sku_keys
 from .settings_api import router as settings_router, load_settings
 from .sku_http import idempotency_key
-from .sku import router as sku_router
+from .sku import _authorize, router as sku_router
 from .sku_service import ProductSkuService
 from .sku_v2 import router as sku_v2_router
+from .workspace_auth import WorkspacePageGate, WorkspaceSessions, router as workspace_auth_router
 
 
 def _error_payload(code: str | None, message: str | None) -> dict[str, str]:
@@ -113,6 +115,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await database.initialize()
         await load_settings(_app)
+        await load_sku_keys(_app)
         await notifier.start()
         await scheduler.start()
         await cleanup_service.start()
@@ -133,6 +136,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(JsonCharsetMiddleware)
     if resolved.console_cookie_upload:
         app.add_middleware(ConsoleCookieCors)
+    app.add_middleware(WorkspacePageGate)
+    app.state.workspace_sessions = WorkspaceSessions()
+    app.include_router(workspace_auth_router)
     app.state.settings = resolved
     app.state.database = database
     app.state.cookie_store = cookie_store
@@ -146,6 +152,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(periodic_test_router)
     app.state.periodic_test_service = periodic_test_service
     app.include_router(settings_router)
+    app.include_router(keys_router)
 
     @app.exception_handler(AccountDeletingError)
     async def account_deleting(_request: Request, exc: AccountDeletingError):
@@ -173,6 +180,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content={"detail": {"code": code, "message": str(exc)}},
         )
 
+    @app.get("/", include_in_schema=False)
+    async def workspace_root() -> RedirectResponse:
+        return RedirectResponse(url="/queue")
+
     @app.get("/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
         return HealthResponse(status="ok")
@@ -185,37 +196,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def console_page() -> HTMLResponse:
         return HTMLResponse(CONSOLE_PAGE)
 
-    @app.get("/api/v1/console/config")
-    async def console_config(
-        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
-    ) -> dict[str, object]:
-        require_api_key(x_api_key, resolved.search_api_key, scope="搜索")
+    @app.get("/api/v1/console/config", dependencies=[Depends(_authorize)])
+    async def console_config() -> dict[str, object]:
         config = await notifier.get_config()
         return {"configured": config is not None, "updated_at": config.updated_at if config else None}
 
-    @app.put("/api/v1/console/config")
+    @app.put("/api/v1/console/config", dependencies=[Depends(_authorize)])
     async def save_console_config(
         body: dict[str, str],
-        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     ) -> dict[str, object]:
-        require_api_key(x_api_key, resolved.search_api_key, scope="搜索")
         config = await notifier.save_config(body["access_token"], body["secret"])
         return {"configured": True, "updated_at": config.updated_at}
 
-    @app.post("/api/v1/console/test-dingtalk")
+    @app.post("/api/v1/console/test-dingtalk", dependencies=[Depends(_authorize)])
     async def test_dingtalk(
         body: dict[str, str],
-        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     ) -> dict[str, object]:
-        require_api_key(x_api_key, resolved.search_api_key, scope="搜索")
         await notifier.send_text(body["content"])
         return {"sent": True}
 
-    @app.get("/api/v1/console/alerts")
-    async def console_alerts(
-        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
-    ) -> dict[str, object]:
-        require_api_key(x_api_key, resolved.search_api_key, scope="搜索")
+    @app.get("/api/v1/console/alerts", dependencies=[Depends(_authorize)])
+    async def console_alerts() -> dict[str, object]:
         now = __import__("time").time()
         alerts = await database.list_alert_events()
         return {"configured": await notifier.get_config() is not None, "alerts": alerts, "now": now}

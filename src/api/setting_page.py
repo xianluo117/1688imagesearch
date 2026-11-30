@@ -1,61 +1,236 @@
-"""Scheduling settings page; credentials follow the existing workspace pages."""
-SETTING_PAGE = r'''<!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>运行设置 · 1688 工作台</title>
-<style>
-* { box-sizing: border-box; }body { margin: 0; background: #f7f9fc; color: #334155; font: 14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif; }
-.sidebar { position: fixed; inset: 0 auto 0 0; width: 224px; padding: 32px 22px; background: white; border-right: 1px solid #e5eaf2; }.brand { display: block; margin-bottom: 36px; color: #2563eb; font-size: 24px; font-weight: 700; text-decoration: none; }.brand small { display: block; color: #94a3b8; font-size: 12px; }nav { display: grid; gap: 8px; }nav a { padding: 12px 16px; border-radius: 12px; color: #64748b; text-decoration: none; font-weight: 600; }nav a:hover,nav a[aria-current] { color: #2563eb; background: #edf3ff; }
-main { margin-left: 224px; padding: 40px; max-width: 1200px; }h1 { margin: 0 0 24px; font-size: 28px; }h2 { margin: 0 0 18px; font-size: 17px; }.panel { margin-bottom: 20px; padding: 24px; background: white; border: 1px solid #e5eaf2; border-radius: 16px; }.grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }label { display: grid; gap: 8px; }input { width: 100%; border: 1px solid #dbe2ec; border-radius: 8px; padding: 10px 12px; font: inherit; }input:focus { outline: 2px solid #bfdbfe; border-color: #60a5fa; }button { cursor: pointer; border: 0; border-radius: 8px; padding: 10px 18px; background: #2563eb; color: white; font: inherit; }button:disabled { opacity: .5; cursor: default; }summary { cursor: pointer; }.auth-row { display: flex; gap: 12px; margin-top: 16px; }.auth-row input { flex: 1; min-width: 0; }fieldset { margin: 0; padding: 0; border: 0; }#message { min-height: 24px; margin: 12px 0; white-space: pre-wrap; }#message.error { color: #dc2626; }
-@media(max-width:760px) { .sidebar { position: static; width: auto; padding: 16px; }.brand { margin-bottom: 12px; }nav { display: flex; }nav a { flex: 1; text-align: center; padding: 10px; }main { margin: 0; padding: 24px 14px; }.grid { grid-template-columns: 1fr; } }
-</style></head>
-<body><aside class="sidebar"><a class="brand" href="/queue">1688 <small>采集管理工作台</small></a><nav aria-label="主导航"><a href="/queue">任务队列</a><a href="/console">告警设置</a><a href="/setting" aria-current="page">运行设置</a></nav></aside>
-<main><h1>运行设置</h1>
-<details class="panel" id="auth"><summary>API Key</summary><div class="auth-row"><input id="apiKey" type="password" placeholder="Search API Key" aria-label="Search API Key" autocomplete="off"><button id="load" type="button">加载设置</button></div></details>
-<form id="settingsForm"><fieldset id="fields" disabled>
-<section class="panel"><h2>并发数量</h2><div class="grid">
-<label>全局并发<input name="global_worker_count" type="number" min="1" max="32" step="1" required></label>
-<label>统一单账号并发<input name="account_max_concurrency" type="number" min="1" max="32" step="1" required></label>
-</div></section>
-<section class="panel"><h2>全局请求间隔（秒）</h2><div class="grid">
-<label>最小间隔<input name="request_interval_min_seconds" type="number" min="0" max="3600" step="any" required></label>
-<label>最大间隔<input name="request_interval_max_seconds" type="number" min="0" max="3600" step="any" required></label>
-</div></section>
-<section class="panel"><h2>单账号请求间隔（秒）</h2><div class="grid">
-<label>最小间隔<input name="account_request_interval_min_seconds" type="number" min="0" max="3600" step="any" required></label>
-<label>最大间隔<input name="account_request_interval_max_seconds" type="number" min="0" max="3600" step="any" required></label>
-</div></section><button type="submit">保存设置</button></fieldset></form><p id="message" role="status"></p>
-</main><script>
-const $ = id => document.getElementById(id);
+"""Unified scheduling concurrency and request interval settings page."""
+from .ui_shell import render_workspace_page
+
+_PAGE_CSS = r"""
+.settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.setting-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.setting-field label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.setting-field input {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.setting-help {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .settings-grid { grid-template-columns: 1fr; }
+}
+"""
+
+_HEADER_ACTIONS = r"""
+<span id="settingsState" class="meta-pill">未加载</span>
+<button id="reloadBtn" type="button" class="secondary">重新加载</button>
+"""
+
+_BODY_HTML = r"""
+<form id="settingsForm" class="settings-stack">
+  <fieldset id="fields" disabled>
+    <section class="panel" aria-labelledby="concurrencyHeading">
+      <div class="panel-head">
+        <div>
+          <h2 id="concurrencyHeading" class="panel-title">并发数量</h2>
+          <p class="panel-desc">控制队列工作协程总数及单个 1688 账号的最大同时执行数（允许范围：1–32）。</p>
+        </div>
+        <span class="badge">Workers</span>
+      </div>
+      <div class="panel-body">
+        <div class="settings-grid">
+          <div class="setting-field">
+            <label for="f_global_worker_count">全局并发 (global_worker_count)</label>
+            <input id="f_global_worker_count" name="global_worker_count" type="number" min="1" max="32" step="1" required>
+            <span class="setting-help">同时运行的工作器数量，范围 1–32。</span>
+          </div>
+          <div class="setting-field">
+            <label for="f_account_max_concurrency">统一单账号并发 (account_max_concurrency)</label>
+            <input id="f_account_max_concurrency" name="account_max_concurrency" type="number" min="1" max="32" step="1" required>
+            <span class="setting-help">每个账号允许同时执行的任务上限，范围 1–32。</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="globalIntervalHeading">
+      <div class="panel-head">
+        <div>
+          <h2 id="globalIntervalHeading" class="panel-title">全局请求间隔（秒）</h2>
+          <p class="panel-desc">每次全局请求发出的随机等待区间，须大于 0 且不超过 3600 秒。</p>
+        </div>
+        <span class="badge">Global Pacing</span>
+      </div>
+      <div class="panel-body">
+        <div class="settings-grid">
+          <div class="setting-field">
+            <label for="f_request_interval_min_seconds">最小间隔 (min_seconds)</label>
+            <input id="f_request_interval_min_seconds" name="request_interval_min_seconds" type="number" min="0" max="3600" step="any" required>
+            <span class="setting-help">必须大于 0，且不大于最大间隔。</span>
+          </div>
+          <div class="setting-field">
+            <label for="f_request_interval_max_seconds">最大间隔 (max_seconds)</label>
+            <input id="f_request_interval_max_seconds" name="request_interval_max_seconds" type="number" min="0" max="3600" step="any" required>
+            <span class="setting-help">必须大于 0，且不超过 3600 秒。</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="accountIntervalHeading">
+      <div class="panel-head">
+        <div>
+          <h2 id="accountIntervalHeading" class="panel-title">单账号请求间隔（秒）</h2>
+          <p class="panel-desc">同一账号连续请求之间的随机冷却区间，须大于 0 且不超过 3600 秒。</p>
+        </div>
+        <span class="badge">Per-Account Pacing</span>
+      </div>
+      <div class="panel-body">
+        <div class="settings-grid">
+          <div class="setting-field">
+            <label for="f_account_request_interval_min_seconds">最小间隔 (min_seconds)</label>
+            <input id="f_account_request_interval_min_seconds" name="account_request_interval_min_seconds" type="number" min="0" max="3600" step="any" required>
+            <span class="setting-help">必须大于 0，且不大于最大间隔。</span>
+          </div>
+          <div class="setting-field">
+            <label for="f_account_request_interval_max_seconds">最大间隔 (max_seconds)</label>
+            <input id="f_account_request_interval_max_seconds" name="account_request_interval_max_seconds" type="number" min="0" max="3600" step="any" required>
+            <span class="setting-help">必须大于 0，且不超过 3600 秒。</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="form-actions">
+      <button id="resetBtn" type="button" class="secondary">恢复已保存值</button>
+      <button id="saveBtn" type="submit">保存设置</button>
+    </div>
+  </fieldset>
+</form>
+"""
+
+_PAGE_JS = r"""
+const { $, apiFetch, showNotice, setAuthState } = Workspace;
+const fields = $('fields');
 const inputs = [...document.querySelectorAll('#fields input')];
-$('apiKey').value = sessionStorage.getItem('queue-api-key') || sessionStorage.getItem('console-api-key') || '';
-function message(text, error=false) { $('message').textContent = text; $('message').className = error ? 'error' : ''; }
-async function request(method, values) {
-  const key = $('apiKey').value.trim();
-  const response = await fetch('/api/v1/settings', { method, headers: {'X-API-Key': key, 'Content-Type': 'application/json'}, ...(values ? {body: JSON.stringify(values)} : {}) });
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : Array.isArray(data.detail) ? data.detail.map(item => item.msg).join('\n') : data.detail?.message || '请求失败');
-  sessionStorage.setItem('queue-api-key', key);
-  return data;
+let lastSaved = null;
+
+function applyValues(data) {
+  lastSaved = data;
+  inputs.forEach(input => {
+    input.value = data[input.name] ?? '';
+  });
 }
-async function load() {
-  $('load').disabled = true; $('fields').disabled = true; message('');
-  try { const data = await request('GET'); inputs.forEach(input => input.value = data[input.name]); $('fields').disabled = false; $('auth').open = false; }
-  catch (error) { message(error.message, true); $('auth').open = true; }
-  finally { $('load').disabled = false; }
+
+async function loadSettings() {
+  $('reloadBtn').disabled = true;
+  fields.disabled = true;
+  try {
+    const data = await apiFetch('/api/v1/settings');
+    applyValues(data);
+    fields.disabled = false;
+    $('settingsState').textContent = '已同步当前配置';
+    setAuthState('ready', '凭据有效 · 运行设置已加载');
+    showNotice('', 'info');
+  } catch (error) {
+    if (error.status === 401) setAuthState('error', error.message);
+    $('settingsState').textContent = '加载失败';
+    showNotice(error.message, 'error');
+    throw error;
+  } finally {
+    $('reloadBtn').disabled = false;
+  }
 }
-$('load').onclick = load;
-$('apiKey').oninput = () => { $('fields').disabled = true; };
+
+$('reloadBtn').onclick = () => {
+  loadSettings().catch(() => {});
+};
+
+$('resetBtn').onclick = () => {
+  if (!lastSaved) return;
+  applyValues(lastSaved);
+  showNotice('已恢复为当前已保存的配置值', 'info');
+};
+
 $('settingsForm').onsubmit = async event => {
   event.preventDefault();
   const values = Object.fromEntries(inputs.map(input => [input.name, Number(input.value)]));
   for (const prefix of ['request_interval_', 'account_request_interval_']) {
-    if (values[prefix + 'min_seconds'] <= 0 || values[prefix + 'max_seconds'] <= 0) { message('请求间隔必须大于 0', true); return; }
-    if (values[prefix + 'min_seconds'] > values[prefix + 'max_seconds']) { message('最小间隔不能大于最大间隔', true); return; }
+    if (values[prefix + 'min_seconds'] <= 0 || values[prefix + 'max_seconds'] <= 0) {
+      showNotice('请求间隔必须大于 0 秒', 'error');
+      return;
+    }
+    if (values[prefix + 'min_seconds'] > values[prefix + 'max_seconds']) {
+      showNotice('最小间隔不能大于最大间隔', 'error');
+      return;
+    }
   }
-  $('fields').disabled = true; $('load').disabled = true;
-  try { await request('PUT', values); message('已保存，后续调度和请求使用新设置'); }
-  catch (error) { message(error.message, true); }
-  finally { $('fields').disabled = false; $('load').disabled = false; }
+  fields.disabled = true;
+  $('reloadBtn').disabled = true;
+  $('saveBtn').textContent = '正在保存…';
+  try {
+    const updated = await apiFetch('/api/v1/settings', { method: 'PUT', json: values });
+    applyValues(updated);
+    $('settingsState').textContent = `已保存（${new Date().toLocaleTimeString('zh-CN', { hour12: false })}）`;
+    showNotice('已保存，后续调度和请求将使用新设置', 'success');
+  } catch (error) {
+    showNotice(error.message, 'error');
+  } finally {
+    fields.disabled = false;
+    $('reloadBtn').disabled = false;
+    $('saveBtn').textContent = '保存设置';
+  }
 };
-if ($('apiKey').value) load(); else $('auth').open = true;
-</script></body></html>'''
+
+loadSettings().catch(() => {});
+"""
+
+SETTING_PAGE = render_workspace_page(
+    active="setting",
+    title="运行设置",
+    eyebrow="WORKSPACE / SETTINGS",
+    heading="运行设置",
+    subtitle="动态调整全局并发、单账号并发与请求防风控节奏，实时持久化生效。",
+    body_html=_BODY_HTML,
+    page_css=_PAGE_CSS,
+    page_js=_PAGE_JS,
+    header_actions_html=_HEADER_ACTIONS,
+    narrow=True,
+)

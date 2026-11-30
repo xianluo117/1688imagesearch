@@ -15,6 +15,7 @@ from .account_store import AccountStoreMixin, initialize_accounts
 from .account_deletion import AccountDeletionMixin, AccountDeletingError, migrate_account_deletion
 from .queue_schema import initialize_queue
 from .queue_store import QueueStoreMixin
+from .keys_store import KeysStoreMixin, initialize_keys
 from .settings_store import SettingsStoreMixin, initialize_settings
 from .sku_keys import SkuPolicy
 
@@ -57,7 +58,7 @@ class ProductTaskRecord:
     finished_at: float | None
 
 
-class Database(QueueStoreMixin, AccountStoreMixin, AccountDeletionMixin, AlertStoreMixin, SettingsStoreMixin):
+class Database(QueueStoreMixin, AccountStoreMixin, AccountDeletionMixin, AlertStoreMixin, SettingsStoreMixin, KeysStoreMixin):
     def __init__(self, path: str | Path, *, queue_capacity: int = 100,
                  sku_policies: dict[str, SkuPolicy] | None = None) -> None:
         if queue_capacity < 1:
@@ -189,8 +190,14 @@ class Database(QueueStoreMixin, AccountStoreMixin, AccountDeletionMixin, AlertSt
             await initialize_queue(db, now)
             await initialize_alerts(db)
             await initialize_settings(db)
+            await initialize_keys(db)
             await db.commit()
         await self.recover_account_deletions()
+
+    async def update_sku_policies(self, sku_policies: dict[str, SkuPolicy]) -> None:
+        async with self._claim_lock:
+            self._sku_policies = dict(sku_policies)
+            self._sku_scores.clear()
 
     async def get_dingtalk_config(self) -> DingTalkConfig | None:
         async with aiosqlite.connect(self.path) as db:

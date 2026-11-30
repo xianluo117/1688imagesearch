@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends, Header, Request, Response
 
 from .auth import require_api_key
+from .workspace_auth import workspace_api_session
 from .sku_auth import authorize_sku
 from .sku_http import RESULT_HTTP_STATUS, query_failed, query_result
 from .sku_schemas import ProductSkuRequest, ProductSkuResponse
@@ -13,6 +14,8 @@ async def _authorize(
     request: Request,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ) -> None:
+    if x_api_key is None and workspace_api_session(request):
+        return
     require_api_key(x_api_key, request.app.state.settings.search_api_key, scope="搜索")
 
 

@@ -1,11 +1,10 @@
 {
   "manifest_version": 3,
   "name": "1688 账号 Cookie 同步",
-  "version": "0.1.0",
-  "description": "每 30 分钟检查页面并按昵称同步当前浏览器账号 Cookie。",
-  "permissions": ["alarms", "cookies", "storage", "tabs", "scripting", "notifications"],
-  "host_permissions": ["https://*.1688.com/*"],
-  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "version": "0.2.0",
+  "description": "点击后检查登录状态，并将当前浏览器的 1688 账号同步到内部服务。",
+  "permissions": ["cookies", "storage", "tabs", "scripting", "notifications"],
+  "host_permissions": ["https://*.1688.com/*", "https://1688search.enjoyudaily.com/*"],
   "background": {"service_worker": "background.js", "type": "module"},
   "action": {"default_popup": "popup.html"}
 }
