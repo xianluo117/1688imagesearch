@@ -563,6 +563,9 @@ button:disabled {
 .notice.success { background: var(--success-bg); color: var(--success); border-color: var(--success-border); }
 .notice.info { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
 
+/* Component display rules (e.g. .badge inline-flex) must not defeat the hidden attribute. */
+[hidden] { display: none !important; }
+
 /* Badges */
 .badge {
   display: inline-flex;

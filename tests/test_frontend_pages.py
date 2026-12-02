@@ -38,6 +38,12 @@ class FrontendStaticContractTests(unittest.TestCase):
                     self.assertIn(f'href="{target}"', html)
                 self.assertIn(f'href="{href}" aria-current="page"', html)
 
+    def test_hidden_attribute_beats_component_display(self) -> None:
+        # .badge uses display:inline-flex; without this rule el.hidden=true has no effect.
+        for name, (_, html) in self.PAGES.items():
+            with self.subTest(page=name):
+                self.assertIn("[hidden] { display: none !important; }", html)
+
     def test_unique_ids_and_valid_js_refs(self) -> None:
         for name, (_, html) in self.PAGES.items():
             with self.subTest(page=name):
