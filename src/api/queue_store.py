@@ -24,6 +24,13 @@ TaskStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 TERMINAL = ("succeeded", "failed", "cancelled")
 
 
+def sku_task_succeeded(result: dict[str, Any]) -> bool:
+    """A delisted product is a definitive answer, not a failure: finish it without retry or alert."""
+    if result.get("status") == "source_not_applicable" and result.get("reason") == "product_offline":
+        return True
+    return result.get("status") in ("success", "partial_success") and bool(result.get("skus"))
+
+
 class IdempotencyConflict(ValueError):
     """A global idempotency key was already submitted with different parameters."""
 
@@ -343,7 +350,7 @@ class QueueStoreMixin(SchedulerStoreMixin):
 
     async def complete_sku_task(self, task_id: str, result: dict[str, Any]) -> TaskStatus | None:
         """Pass SkuResult.to_dict(), NOT an HTTP v1/v2 presentation payload."""
-        success = result.get("status") in ("success", "partial_success") and bool(result.get("skus"))
+        success = sku_task_succeeded(result)
         return await self.finish_queue_task(
             task_id, status="succeeded" if success else "failed", result=result,
             error_code=None if success else str(result.get("status", "SKU_QUERY_FAILED")),
@@ -372,7 +379,7 @@ class QueueStoreMixin(SchedulerStoreMixin):
                 status, result = "cancelled", None
                 error_code, error_message = "TASK_CANCELLED", "任务已取消"
             elif row["kind"] == "sku" and result is not None:
-                success = result.get("status") in ("success", "partial_success") and bool(result.get("skus"))
+                success = sku_task_succeeded(result)
                 status = "succeeded" if success else "failed"
                 error_code = None if success else str(result.get("status", "SKU_QUERY_FAILED"))
                 error_message = None if success else str(result.get("reason", ""))

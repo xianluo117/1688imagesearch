@@ -5,7 +5,7 @@ import time
 
 from product_sku.urls import normalize_url
 
-from .alert_store import account_exception
+from .alert_store import periodic_failure, reset_account_alert
 
 
 async def initialize_accounts(db):
@@ -65,8 +65,7 @@ class AccountStoreMixin:
                 AND (?=0 OR (state='paused' AND periodic_test_enabled=1))""",
                 (time.time(), account["account_id"], account["updated_at"], int(periodic)))
             if cursor.rowcount:
-                await db.execute("UPDATE account_alert_cycles SET active=0 WHERE account_id=?",
-                                 (account["account_id"],))
+                await reset_account_alert(db, account["account_id"])
             await db.commit()
             return cursor.rowcount > 0
 
@@ -144,10 +143,27 @@ class AccountStoreMixin:
     async def pause_account(self, account_id, reason):
         async with self._queue_connection() as db:
             await db.execute("BEGIN IMMEDIATE")
+            cursor = await db.execute("SELECT state FROM accounts WHERE account_id=?", (account_id,))
+            row = await cursor.fetchone()
             cursor = await db.execute("UPDATE accounts SET state='paused', reason=?, until=NULL, updated_at=? WHERE account_id=? AND state<>'deleting'", (reason, time.time(), account_id))
-            if cursor.rowcount:
-                await account_exception(db, account_id, reason)
+            # No alert on pause: periodic checks alert only after repeated failures.
+            if cursor.rowcount and row is not None and row[0] != "paused":
+                await reset_account_alert(db, account_id)
             await db.commit()
+
+    async def record_periodic_failure(self, account, detail):
+        """Persist one failed periodic check for a still-paused account; returns True if it raised an alert."""
+        async with self._queue_connection() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            cursor = await db.execute(
+                "SELECT state, reason, periodic_test_enabled FROM accounts WHERE account_id=?",
+                (account["account_id"],))
+            row = await cursor.fetchone()
+            alerted = False
+            if row is not None and row[0] == "paused" and row[2]:
+                alerted = await periodic_failure(db, account["account_id"], row[1], detail)
+            await db.commit()
+            return alerted
 
     async def cooldown_account(self, account_id, reason, until):
         async with self._queue_connection() as db:

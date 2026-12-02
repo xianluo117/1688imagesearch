@@ -81,8 +81,18 @@ class AccountPeriodicTestService:
             result = await test_account_product(
                 self.database, self.cookie_store, account, url,
             )
-            if result["success"] and not self._stopping.is_set():
+            if self._stopping.is_set():
+                return
+            if result["success"]:
                 await self.database.recover_product_test(account, periodic=True)
+                return
+            error = result.get("error") or {}
+            if error.get("message") == "product_offline":
+                # The shared check link is delisted: says nothing about the account.
+                logger.warning("定期检测商品链接已下架，请在运行设置中更换: %s", url)
+                return
+            detail = f"{error.get('code') or str(error.get('exception_type') or 'ERROR').rsplit('.', 1)[-1]}: {error.get('message') or ''}"
+            await self.database.record_periodic_failure(account, detail[:300])
         except Exception:
             # Infrastructure failures stay local to this account's task.
             logger.exception("Periodic account test failed: %s", account["account_id"])

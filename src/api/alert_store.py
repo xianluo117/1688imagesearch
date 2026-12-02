@@ -19,6 +19,9 @@ async def initialize_alerts(db):
         UPDATE alert_events SET status='failed', error_details='进程在发送期间退出，发送结果未知；未自动重试'
             WHERE status='sending';
     """)
+    cursor = await db.execute("PRAGMA table_info(account_alert_cycles)")
+    if "failures" not in {row[1] for row in await cursor.fetchall()}:
+        await db.execute("ALTER TABLE account_alert_cycles ADD COLUMN failures INTEGER NOT NULL DEFAULT 0")
 
 
 async def add_event(db, reason, kind, task_id, message):
@@ -42,13 +45,25 @@ async def record_completion(db, row, status, message):
                      (consecutive, json.dumps(recent), int(active)))
 
 
-async def account_exception(db, account_id, reason):
-    cursor = await db.execute("SELECT active FROM account_alert_cycles WHERE account_id=?", (account_id,))
-    row = await cursor.fetchone()
-    if row and row[0]:
-        return
-    await db.execute("INSERT INTO account_alert_cycles VALUES (?,1) ON CONFLICT(account_id) DO UPDATE SET active=1", (account_id,))
-    await add_event(db, f'{account_id}:{reason}', 'account', '', f'账号 {account_id}: {reason}')
+PERIODIC_FAILURES_BEFORE_ALERT = 2
+
+
+async def reset_account_alert(db, account_id):
+    await db.execute("UPDATE account_alert_cycles SET active=0, failures=0 WHERE account_id=?", (account_id,))
+
+
+async def periodic_failure(db, account_id, pause_reason, detail):
+    """Count consecutive failed periodic checks; alert once per abnormal cycle at the threshold."""
+    await db.execute("""INSERT INTO account_alert_cycles(account_id, active, failures) VALUES (?,0,1)
+        ON CONFLICT(account_id) DO UPDATE SET failures=failures+1""", (account_id,))
+    cursor = await db.execute("SELECT active, failures FROM account_alert_cycles WHERE account_id=?", (account_id,))
+    active, failures = await cursor.fetchone()
+    if active or failures < PERIODIC_FAILURES_BEFORE_ALERT:
+        return False
+    await db.execute("UPDATE account_alert_cycles SET active=1 WHERE account_id=?", (account_id,))
+    await add_event(db, f'{account_id}:{pause_reason or "PAUSED"}', 'account', '',
+                    f'账号 {account_id} 已暂停（{pause_reason or "未知原因"}），连续 {failures} 次定期检测仍未恢复：{detail}')
+    return True
 
 
 class AlertStoreMixin:
