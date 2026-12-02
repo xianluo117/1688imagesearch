@@ -105,7 +105,10 @@ async def get_sku_task(database, task_id, sku_client=None):
 async def list_accounts(request: Request):
     database = request.app.state.database
     accounts = await database.list_accounts()
-    return {"accounts": [{**account, **await database.get_account_state(account["account_id"])} for account in accounts]}
+    return {
+        "periodic_test_url": request.app.state.settings.periodic_test_url,
+        "accounts": [{**account, **await database.get_account_state(account["account_id"])} for account in accounts],
+    }
 
 
 @operator_router.delete("/api/v1/accounts/{account_id}")
@@ -118,6 +121,10 @@ async def delete_account(account_id: str, request: Request):
 
 class AccountProxyRequest(BaseModel):
     proxy_url: str = ""
+
+
+class AccountNoteRequest(BaseModel):
+    note: str = Field(default="", max_length=500)
 
 
 class ProxyTestRequest(BaseModel):
@@ -142,6 +149,14 @@ async def save_account_proxy(account_id: str, body: AccountProxyRequest, request
     if not await request.app.state.database.set_account_proxy(account_id, proxy_url):
         raise HTTPException(404, detail="账号不存在")
     return {"account_id": account_id, "proxy_url": proxy_url}
+
+
+@operator_router.put("/api/v1/accounts/{account_id}/note")
+async def save_account_note(account_id: str, body: AccountNoteRequest, request: Request):
+    note = body.note.strip()
+    if not await request.app.state.database.set_account_note(account_id, note):
+        raise HTTPException(404, detail="账号不存在或正在删除")
+    return {"account_id": account_id, "note": note}
 
 
 @router.post("/api/v2/sku-tasks", response_model=SkuTaskResponse, status_code=202)

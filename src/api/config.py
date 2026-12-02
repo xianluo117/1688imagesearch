@@ -7,6 +7,8 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
+from product_sku.urls import normalize_url
+
 from .sku_keys import SkuClientKey, SkuPolicy, parse_sku_keys
 
 
@@ -85,6 +87,7 @@ class Settings:
     request_interval_max_seconds: float = 4.0
     rate_limit_cooldown_seconds: float = 60.0
     sku_task_timeout_seconds: float = 180.0
+    periodic_test_url: str = ""
     default_sku_policy: SkuPolicy = SkuPolicy()
     sku_client_keys: tuple[SkuClientKey, ...] = ()
     env_default_sku_policy: SkuPolicy | None = None
@@ -141,6 +144,17 @@ class Settings:
             raise ConfigurationError("Cookie 上传密钥与搜索密钥不能相同")
         if len(self.cookie_upload_api_key) < 24 or len(self.search_api_key) < 24:
             raise ConfigurationError("两类 API Key 长度均不能少于 24 个字符")
+        if type(self.periodic_test_url) is not str:
+            raise ConfigurationError("periodic_test_url 必须是字符串")
+        cleaned_url = self.periodic_test_url.strip()
+        if cleaned_url:
+            try:
+                _product_id, canonical = normalize_url(cleaned_url)
+            except ValueError:
+                raise ConfigurationError("periodic_test_url 需要标准 1688 商品详情链接") from None
+            object.__setattr__(self, "periodic_test_url", canonical)
+        elif self.periodic_test_url:
+            object.__setattr__(self, "periodic_test_url", "")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -191,4 +205,5 @@ class Settings:
             account_max_concurrency=_positive_int("ACCOUNT_MAX_CONCURRENCY", 4),
             rate_limit_cooldown_seconds=_positive_float("RATE_LIMIT_COOLDOWN_SECONDS", 60.0),
             sku_task_timeout_seconds=_positive_float("SKU_TASK_TIMEOUT_SECONDS", 180.0),
+            periodic_test_url=os.getenv("PERIODIC_TEST_URL", "").strip(),
         )

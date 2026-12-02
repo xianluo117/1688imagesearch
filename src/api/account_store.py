@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import time
 
+from product_sku.urls import normalize_url
+
 from .alert_store import account_exception
 
 
@@ -17,6 +19,7 @@ async def initialize_accounts(db):
         ("user_agent", "TEXT NOT NULL DEFAULT ''"),
         ("periodic_test_enabled", "INTEGER NOT NULL DEFAULT 0"),
         ("periodic_test_url", "TEXT NOT NULL DEFAULT ''"),
+        ("note", "TEXT NOT NULL DEFAULT ''"),
     ):
         if name not in columns:
             await db.execute(f"ALTER TABLE accounts ADD COLUMN {name} {declaration}")
@@ -25,18 +28,31 @@ async def initialize_accounts(db):
 
 
 class AccountStoreMixin:
-    async def set_account_periodic_test(self, account_id, enabled, product_url):
+    async def set_account_periodic_test(self, account_id, enabled):
         async with self._queue_connection() as db:
-            cursor = await db.execute("""UPDATE accounts SET periodic_test_enabled=?,
-                periodic_test_url=COALESCE(?, periodic_test_url), updated_at=?
-                WHERE account_id=? AND state<>'deleting'""",
-                (int(enabled), product_url, time.time(), account_id))
+            cursor = await db.execute(
+                "UPDATE accounts SET periodic_test_enabled=?, updated_at=? WHERE account_id=? AND state<>'deleting'",
+                (int(enabled), time.time(), account_id),
+            )
             await db.commit()
             return cursor.rowcount > 0
 
+    async def legacy_periodic_test_url(self):
+        async with self._queue_connection() as db:
+            cursor = await db.execute(
+                "SELECT periodic_test_url FROM accounts WHERE periodic_test_url<>'' ORDER BY periodic_test_enabled DESC, updated_at DESC"
+            )
+            for row in await cursor.fetchall():
+                try:
+                    _product_id, canonical = normalize_url(str(row[0]).strip())
+                    return canonical
+                except ValueError:
+                    continue
+        return ""
+
     async def periodic_test_candidates(self):
         async with self._queue_connection() as db:
-            cursor = await db.execute("""SELECT account_id, proxy_url, updated_at, periodic_test_url
+            cursor = await db.execute("""SELECT account_id, proxy_url, updated_at
                 FROM accounts WHERE periodic_test_enabled=1 AND state='paused'""")
             return [dict(row) for row in await cursor.fetchall()]
 
@@ -75,6 +91,16 @@ class AccountStoreMixin:
             await db.commit()
             return cursor.rowcount > 0
 
+    async def set_account_note(self, account_id, note):
+        # Notes are operator metadata: they must not bump updated_at, which guards state recovery.
+        async with self._queue_connection() as db:
+            cursor = await db.execute(
+                "UPDATE accounts SET note=? WHERE account_id=? AND state<>'deleting'",
+                (note, account_id),
+            )
+            await db.commit()
+            return cursor.rowcount > 0
+
     async def _select_account_in_transaction(
         self, db, account_id=None, *, exclude=None, max_running=None,
         prefer_idle=False, select=True,
@@ -107,7 +133,7 @@ class AccountStoreMixin:
 
     async def get_account_state(self, account_id):
         async with self._queue_connection() as db:
-            rows = await db.execute_fetchall("SELECT account_id, display_name, enabled, state, reason, until, proxy_url, periodic_test_enabled, periodic_test_url, updated_at FROM accounts WHERE account_id=?", (account_id,))
+            rows = await db.execute_fetchall("SELECT account_id, display_name, enabled, state, reason, until, proxy_url, periodic_test_enabled, note, updated_at FROM accounts WHERE account_id=?", (account_id,))
             if not rows:
                 return None
             state = dict(rows[0])

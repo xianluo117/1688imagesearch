@@ -1,4 +1,4 @@
-"""Persist only the six operator-editable scheduling settings."""
+"""Persist operator-editable runtime settings."""
 import json
 
 import aiosqlite

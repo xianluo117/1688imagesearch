@@ -7,7 +7,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .product_test import test_account_product
 from .sku import _authorize
-from .sku_http import canonical_url
 
 router = APIRouter(dependencies=[Depends(_authorize)])
 logger = logging.getLogger(__name__)
@@ -17,15 +16,14 @@ class PeriodicTestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = Field(strict=True)
-    product_url: str | None = Field(default=None, max_length=4096)
 
 
 @router.put("/api/v1/accounts/{account_id}/periodic-test")
 async def save_periodic_test(account_id: str, body: PeriodicTestRequest, request: Request):
-    # Stopping does not depend on any unsaved browser input.
-    url = canonical_url(body.product_url or "") if body.enabled else None
+    if body.enabled and not request.app.state.settings.periodic_test_url:
+        raise HTTPException(422, detail="请先在运行设置中配置定期检测商品链接")
     database = request.app.state.database
-    if not await database.set_account_periodic_test(account_id, body.enabled, url):
+    if not await database.set_account_periodic_test(account_id, body.enabled):
         raise HTTPException(409, detail="账号不存在或正在删除")
     return await database.get_account_state(account_id)
 
@@ -33,9 +31,10 @@ async def save_periodic_test(account_id: str, body: PeriodicTestRequest, request
 class AccountPeriodicTestService:
     interval = 30
 
-    def __init__(self, database, cookie_store):
+    def __init__(self, database, cookie_store, settings=None):
         self.database = database
         self.cookie_store = cookie_store
+        self.settings = settings
         self._stopping = asyncio.Event()
         self._loop_task = None
         self._tasks = {}
@@ -65,19 +64,22 @@ class AccountPeriodicTestService:
                 pass
 
     async def scan(self):
+        url = (self.settings.periodic_test_url if self.settings is not None else "").strip()
+        if not url:
+            return
         for account in await self.database.periodic_test_candidates():
             if self._stopping.is_set():
                 break
             account_id = account["account_id"]
             previous = self._tasks.get(account_id)
             if previous is None or previous.done():
-                self._tasks[account_id] = asyncio.create_task(self._probe(account))
+                self._tasks[account_id] = asyncio.create_task(self._probe(account, url))
         self._tasks = {key: task for key, task in self._tasks.items() if not task.done()}
 
-    async def _probe(self, account):
+    async def _probe(self, account, url):
         try:
             result = await test_account_product(
-                self.database, self.cookie_store, account, account["periodic_test_url"],
+                self.database, self.cookie_store, account, url,
             )
             if result["success"] and not self._stopping.is_set():
                 await self.database.recover_product_test(account, periodic=True)

@@ -138,6 +138,23 @@ _BODY_HTML = r"""
       </div>
     </section>
 
+    <section class="panel" aria-labelledby="periodicTestHeading">
+      <div class="panel-head">
+        <div>
+          <h2 id="periodicTestHeading" class="panel-title">定期检测商品链接</h2>
+          <p class="panel-desc">所有启用定期探测的暂停账号共用此 1688 商品详情链接，每 30 秒自动检测一次是否恢复；留空则暂停探测。</p>
+        </div>
+        <span class="badge">Periodic Probe</span>
+      </div>
+      <div class="panel-body">
+        <div class="setting-field">
+          <label for="f_periodic_test_url">统一检测链接 (periodic_test_url)</label>
+          <input id="f_periodic_test_url" name="periodic_test_url" type="url" maxlength="4096" placeholder="https://detail.1688.com/offer/....html">
+          <span class="setting-help">标准 1688 商品详情链接，例如 https://detail.1688.com/offer/844536936070.html（留空表示不启用定期检测）。</span>
+        </div>
+      </div>
+    </section>
+
     <div class="form-actions">
       <button id="resetBtn" type="button" class="secondary">恢复已保存值</button>
       <button id="saveBtn" type="submit">保存设置</button>
@@ -191,7 +208,10 @@ $('resetBtn').onclick = () => {
 
 $('settingsForm').onsubmit = async event => {
   event.preventDefault();
-  const values = Object.fromEntries(inputs.map(input => [input.name, Number(input.value)]));
+  const values = Object.fromEntries(inputs.map(input => [
+    input.name,
+    input.type === 'number' ? Number(input.value) : input.value.trim(),
+  ]));
   for (const prefix of ['request_interval_', 'account_request_interval_']) {
     if (values[prefix + 'min_seconds'] <= 0 || values[prefix + 'max_seconds'] <= 0) {
       showNotice('请求间隔必须大于 0 秒', 'error');

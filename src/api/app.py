@@ -108,7 +108,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     notifier = DingTalkNotifier(database)
     scheduler = UnifiedQueueScheduler(database, cookie_store, resolved)
     cleanup_service = TaskCleanupService(database, resolved)
-    periodic_test_service = AccountPeriodicTestService(database, cookie_store)
+    periodic_test_service = AccountPeriodicTestService(database, cookie_store, resolved)
     sku_service = ProductSkuService(cookie_store, resolved, scheduler)
 
     @asynccontextmanager

@@ -272,9 +272,14 @@ _BODY_HTML = r"""
   <div class="panel-head">
     <div>
       <h2 id="accountsHeading" class="panel-title">账号与运行环境 <span id="accountCount" class="badge">0</span></h2>
-      <p class="panel-desc">按账号独立管理代理、单次商品诊断与暂停期间自动探测（每 5 秒同步最新状态）。</p>
+      <p class="panel-desc">按账号管理备注、代理与单次商品诊断，共用统一的定期检测商品链接（每 5 秒同步最新状态）。</p>
     </div>
     <span class="subtle">正在编辑的输入框不会被自动刷新覆盖</span>
+  </div>
+  <div class="filter-bar" id="periodicConfigBar">
+    <span class="account-row-label">统一定期探测链接</span>
+    <span id="periodicGlobalUrl" class="subtle" style="flex:1;min-width:200px;overflow-wrap:anywhere;">等待连接…</span>
+    <a href="/setting" class="badge info" style="text-decoration:none;">去运行设置配置</a>
   </div>
   <div id="accounts" class="accounts-list">
     <div class="empty-state">连接后显示已同步账号</div>
@@ -371,6 +376,7 @@ let pageSize = 25;
 let refreshing = false;
 let refreshAgain = false;
 let automatic = true;
+let globalPeriodicUrl = '';
 const selected = new Set();
 const accountEditors = new Map();
 
@@ -510,6 +516,13 @@ function renderTasks() {
   syncSelection();
 }
 
+function setNotePreview(editor, note) {
+  const text = note || '';
+  editor.notePreview.hidden = !text;
+  editor.notePreview.textContent = text.length > 24 ? `${text.slice(0, 24)}…` : text;
+  editor.notePreview.title = text;
+}
+
 function createAccountEditor(account) {
   const card = document.createElement('article');
   card.className = 'account-card';
@@ -526,13 +539,42 @@ function createAccountEditor(account) {
   const stateBadge = document.createElement('span');
   const reasonEl = document.createElement('span');
   reasonEl.className = 'subtle';
-  identity.append(nameEl, idBadge, stateBadge, reasonEl);
+  const notePreview = document.createElement('span');
+  notePreview.className = 'badge info';
+  notePreview.hidden = true;
+  identity.append(nameEl, idBadge, notePreview, stateBadge, reasonEl);
 
   const removeBtn = document.createElement('button');
   removeBtn.type = 'button';
   removeBtn.className = 'danger-outline sm';
   removeBtn.textContent = '删除账号';
   head.append(identity, removeBtn);
+
+  // Row 0: Note
+  const noteRow = document.createElement('div');
+  noteRow.className = 'account-row';
+  const noteLabel = document.createElement('span');
+  noteLabel.className = 'account-row-label';
+  noteLabel.textContent = '账号备注';
+  const noteInput = document.createElement('input');
+  noteInput.placeholder = '例如：主账号 / 采购专用 / 手机号尾号…（最多 500 字）';
+  noteInput.maxLength = 500;
+  noteInput.setAttribute('aria-label', `${account.display_name} 账号备注`);
+  noteInput.autocomplete = 'off';
+  const noteActions = document.createElement('div');
+  noteActions.className = 'account-row-actions';
+  const noteSaveBtn = document.createElement('button');
+  noteSaveBtn.type = 'button';
+  noteSaveBtn.className = 'sm';
+  noteSaveBtn.textContent = '保存备注';
+  noteActions.append(noteSaveBtn);
+  const noteStatusLine = document.createElement('div');
+  noteStatusLine.className = 'account-row-status';
+  const noteStatus = document.createElement('span');
+  noteStatus.className = 'status-text';
+  noteStatus.setAttribute('role', 'status');
+  noteStatusLine.append(noteStatus);
+  noteRow.append(noteLabel, noteInput, noteActions, noteStatusLine);
 
   // Row 1: Proxy
   const proxyRow = document.createElement('div');
@@ -601,38 +643,33 @@ function createAccountEditor(account) {
   const periodicLabel = document.createElement('span');
   periodicLabel.className = 'account-row-label';
   periodicLabel.textContent = '定期探测';
-  const periodicInput = document.createElement('input');
-  periodicInput.placeholder = '定期测试商品链接（账号暂停时每 30 秒探测）';
-  periodicInput.setAttribute('aria-label', `${account.display_name} 定期测试链接`);
+  const periodicStatus = document.createElement('span');
+  periodicStatus.className = 'status-text';
+  periodicStatus.setAttribute('role', 'status');
   const periodicActions = document.createElement('div');
   periodicActions.className = 'account-row-actions';
   const periodicSaveBtn = document.createElement('button');
   periodicSaveBtn.type = 'button';
   periodicSaveBtn.className = 'sm';
-  periodicSaveBtn.textContent = '保存并启用';
+  periodicSaveBtn.textContent = '启用';
   const periodicStopBtn = document.createElement('button');
   periodicStopBtn.type = 'button';
   periodicStopBtn.className = 'secondary sm';
   periodicStopBtn.textContent = '停止';
   periodicActions.append(periodicSaveBtn, periodicStopBtn);
-  const periodicStatusLine = document.createElement('div');
-  periodicStatusLine.className = 'account-row-status';
-  const periodicStatus = document.createElement('span');
-  periodicStatus.className = 'status-text';
-  periodicStatus.setAttribute('role', 'status');
-  periodicStatusLine.append(periodicStatus);
-  periodicRow.append(periodicLabel, periodicInput, periodicActions, periodicStatusLine);
+  periodicRow.append(periodicLabel, periodicStatus, periodicActions);
 
-  card.append(head, proxyRow, productRow, periodicRow);
+  card.append(head, noteRow, proxyRow, productRow, periodicRow);
 
   const editor = {
     card, nameEl, idBadge, stateBadge, reasonEl, removeBtn,
+    notePreview, noteInput, noteSaveBtn, noteStatus, noteDirty: false, noteSaving: false,
     proxyInput, proxySaveBtn, proxyTestBtn, proxyStatus, proxyTestStatus,
     productInput, productBtn, productDetailsBtn, productStatus,
-    periodicInput, periodicSaveBtn, periodicStopBtn, periodicStatus,
+    periodicSaveBtn, periodicStopBtn, periodicStatus,
     dirty: false, revision: 0, testing: false, deleting: false,
     productTesting: false, productResult: null,
-    periodicDirty: false, periodicSaving: false, periodicEnabled: false,
+    periodicSaving: false, periodicEnabled: false, periodicError: '',
   };
 
   removeBtn.onclick = async () => {
@@ -644,6 +681,45 @@ function createAccountEditor(account) {
     } catch (error) {
       showNotice(error.message, 'error');
       removeBtn.disabled = false;
+    }
+  };
+
+  noteInput.oninput = () => {
+    editor.noteDirty = true;
+    noteStatus.textContent = '';
+    noteStatus.className = 'status-text';
+  };
+
+  const saveNote = async () => {
+    const value = noteInput.value.trim();
+    editor.noteSaving = true;
+    noteSaveBtn.disabled = true;
+    noteStatus.textContent = '保存中…';
+    noteStatus.className = 'status-text';
+    try {
+      const result = await apiFetch(`/api/v1/accounts/${encodeURIComponent(account.account_id)}/note`, {
+        method: 'PUT', json: { note: value },
+      });
+      if (noteInput.value.trim() === value) {
+        noteInput.value = result.note;
+        editor.noteDirty = false;
+      }
+      setNotePreview(editor, result.note);
+      noteStatus.textContent = result.note ? '备注已保存' : '备注已清空';
+      noteStatus.className = 'status-text ok';
+    } catch (error) {
+      noteStatus.textContent = error.message;
+      noteStatus.className = 'status-text err';
+    } finally {
+      editor.noteSaving = false;
+      noteSaveBtn.disabled = editor.deleting;
+    }
+  };
+  noteSaveBtn.onclick = saveNote;
+  noteInput.onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing && !noteSaveBtn.disabled) {
+      event.preventDefault();
+      saveNote();
     }
   };
 
@@ -745,31 +821,26 @@ function createAccountEditor(account) {
     }
   };
 
-  periodicInput.oninput = () => { editor.periodicDirty = true; };
-
   const savePeriodic = async enabled => {
-    const value = periodicInput.value.trim();
     editor.periodicSaving = true;
+    editor.periodicError = '';
     periodicSaveBtn.disabled = periodicStopBtn.disabled = true;
     periodicStatus.textContent = '保存中…';
     periodicStatus.className = 'status-text';
     try {
       const result = await apiFetch(`/api/v1/accounts/${encodeURIComponent(account.account_id)}/periodic-test`, {
-        method: 'PUT', json: enabled ? { enabled, product_url: value } : { enabled },
+        method: 'PUT', json: { enabled },
       });
       editor.periodicEnabled = Boolean(result.periodic_test_enabled);
-      if (enabled && periodicInput.value.trim() === value) {
-        periodicInput.value = result.periodic_test_url || '';
-        editor.periodicDirty = false;
-      }
-      periodicStatus.textContent = enabled ? '已保存并启用' : '已停止';
+      periodicStatus.textContent = enabled ? '定期测试已启用' : '定期测试已停止';
       periodicStatus.className = enabled ? 'status-text ok' : 'status-text';
     } catch (error) {
+      editor.periodicError = error.message;
       periodicStatus.textContent = error.message;
       periodicStatus.className = 'status-text err';
     } finally {
       editor.periodicSaving = false;
-      periodicSaveBtn.disabled = editor.deleting;
+      periodicSaveBtn.disabled = editor.deleting || editor.periodicEnabled;
       periodicStopBtn.disabled = editor.deleting || !editor.periodicEnabled;
     }
   };
@@ -818,6 +889,11 @@ function renderAccounts(accounts) {
     editor.removeBtn.disabled = editor.deleting;
     editor.removeBtn.textContent = editor.deleting ? '删除中' : '删除账号';
 
+    editor.noteInput.disabled = editor.deleting;
+    if (!editor.noteSaving) editor.noteSaveBtn.disabled = editor.deleting;
+    if (!editor.noteDirty && !editor.noteSaving) editor.noteInput.value = account.note || '';
+    setNotePreview(editor, account.note || '');
+
     editor.proxyInput.disabled = editor.deleting;
     editor.proxySaveBtn.disabled = editor.deleting;
     editor.proxyTestBtn.disabled = editor.testing || editor.deleting;
@@ -833,16 +909,25 @@ function renderAccounts(accounts) {
     editor.productInput.disabled = editor.deleting;
     editor.productBtn.disabled = editor.productTesting || editor.deleting;
 
-    editor.periodicInput.disabled = editor.deleting;
     if (!editor.periodicSaving) {
       editor.periodicEnabled = Boolean(account.periodic_test_enabled);
-      editor.periodicSaveBtn.disabled = editor.deleting;
+      editor.periodicSaveBtn.disabled = editor.deleting || editor.periodicEnabled;
       editor.periodicStopBtn.disabled = editor.deleting || !editor.periodicEnabled;
-      if (!editor.periodicDirty) editor.periodicInput.value = account.periodic_test_url || '';
-      editor.periodicStatus.textContent = editor.periodicEnabled
-        ? (account.state === 'paused' ? '定期测试已启用 · 暂停期间每 30 秒探测' : '定期测试已启用 · 等待账号暂停')
-        : '定期测试已停止';
-      editor.periodicStatus.className = editor.periodicEnabled ? 'status-text ok' : 'status-text';
+      if (globalPeriodicUrl) editor.periodicError = '';
+      if (editor.periodicError) {
+        editor.periodicStatus.textContent = editor.periodicError;
+        editor.periodicStatus.className = 'status-text err';
+      } else if (!globalPeriodicUrl) {
+        editor.periodicStatus.textContent = editor.periodicEnabled
+          ? '定期测试已启用 · 等待配置统一检测链接'
+          : '定期测试已停止 · 尚未配置统一检测链接';
+        editor.periodicStatus.className = editor.periodicEnabled ? 'status-text ok' : 'status-text';
+      } else {
+        editor.periodicStatus.textContent = editor.periodicEnabled
+          ? (account.state === 'paused' ? '定期测试已启用 · 暂停期间每 30 秒探测' : '定期测试已启用 · 等待账号暂停')
+          : '定期测试已停止';
+        editor.periodicStatus.className = editor.periodicEnabled ? 'status-text ok' : 'status-text';
+      }
     }
   }
 }
@@ -863,6 +948,10 @@ async function refresh(afterProductTest = false) {
     renderSummary(summary);
     taskRows = tasksPayload.tasks || [];
     renderTasks();
+    globalPeriodicUrl = accountsPayload.periodic_test_url || '';
+    const globalUrlEl = $('periodicGlobalUrl');
+    globalUrlEl.textContent = globalPeriodicUrl || '未配置（请在运行设置中填写 1688 商品详情链接）';
+    globalUrlEl.className = globalPeriodicUrl ? 'mono' : 'subtle';
     renderAccounts(accountsPayload.accounts || []);
     $('updatedAt').textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
     setAuthState('ready', '凭据有效 · 每 5 秒自动同步队列与账号状态');
