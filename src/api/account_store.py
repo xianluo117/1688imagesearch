@@ -7,6 +7,8 @@ from product_sku.urls import normalize_url
 
 from .alert_store import periodic_failure, reset_account_alert
 
+MANUAL_PAUSE = "MANUAL"
+
 
 async def initialize_accounts(db):
     cursor = await db.execute("PRAGMA table_info(accounts)")
@@ -51,9 +53,11 @@ class AccountStoreMixin:
         return ""
 
     async def periodic_test_candidates(self):
+        # Manual pauses are operator decisions: never probe, auto-recover or alert on them.
         async with self._queue_connection() as db:
             cursor = await db.execute("""SELECT account_id, proxy_url, updated_at
-                FROM accounts WHERE periodic_test_enabled=1 AND state='paused'""")
+                FROM accounts WHERE periodic_test_enabled=1 AND state='paused'
+                AND COALESCE(reason,'')<>?""", (MANUAL_PAUSE,))
             return [dict(row) for row in await cursor.fetchall()]
 
     async def recover_product_test(self, account, *, periodic=False):
@@ -61,9 +65,9 @@ class AccountStoreMixin:
             await db.execute("BEGIN IMMEDIATE")
             cursor = await db.execute("""UPDATE accounts SET state='normal', reason=NULL,
                 until=NULL, updated_at=? WHERE account_id=? AND updated_at=?
-                AND state IN ('paused', 'cooldown')
+                AND state IN ('paused', 'cooldown') AND COALESCE(reason,'')<>?
                 AND (?=0 OR (state='paused' AND periodic_test_enabled=1))""",
-                (time.time(), account["account_id"], account["updated_at"], int(periodic)))
+                (time.time(), account["account_id"], account["updated_at"], MANUAL_PAUSE, int(periodic)))
             if cursor.rowcount:
                 await reset_account_alert(db, account["account_id"])
             await db.commit()
@@ -140,12 +144,39 @@ class AccountStoreMixin:
                 state.update(state="normal", reason=None, until=None)
             return state
 
+    async def manual_pause_account(self, account_id):
+        async with self._queue_connection() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            cursor = await db.execute(
+                "UPDATE accounts SET state='paused', reason=?, until=NULL, updated_at=? WHERE account_id=? AND state<>'deleting'",
+                (MANUAL_PAUSE, time.time(), account_id))
+            if cursor.rowcount:
+                await reset_account_alert(db, account_id)
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def manual_resume_account(self, account_id):
+        """Operator override: return any paused/cooling account to normal and close its alert cycle."""
+        async with self._queue_connection() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            cursor = await db.execute("SELECT state FROM accounts WHERE account_id=?", (account_id,))
+            row = await cursor.fetchone()
+            if row is None or row[0] == "deleting":
+                await db.commit()
+                return False
+            await db.execute(
+                "UPDATE accounts SET state='normal', reason=NULL, until=NULL, updated_at=? WHERE account_id=?",
+                (time.time(), account_id))
+            await reset_account_alert(db, account_id)
+            await db.commit()
+            return True
+
     async def pause_account(self, account_id, reason):
         async with self._queue_connection() as db:
             await db.execute("BEGIN IMMEDIATE")
             cursor = await db.execute("SELECT state FROM accounts WHERE account_id=?", (account_id,))
             row = await cursor.fetchone()
-            cursor = await db.execute("UPDATE accounts SET state='paused', reason=?, until=NULL, updated_at=? WHERE account_id=? AND state<>'deleting'", (reason, time.time(), account_id))
+            cursor = await db.execute("UPDATE accounts SET state='paused', reason=?, until=NULL, updated_at=? WHERE account_id=? AND state<>'deleting' AND NOT (state='paused' AND COALESCE(reason,'')=?)", (reason, time.time(), account_id, MANUAL_PAUSE))
             # No alert on pause: periodic checks alert only after repeated failures.
             if cursor.rowcount and row is not None and row[0] != "paused":
                 await reset_account_alert(db, account_id)
@@ -160,7 +191,7 @@ class AccountStoreMixin:
                 (account["account_id"],))
             row = await cursor.fetchone()
             alerted = False
-            if row is not None and row[0] == "paused" and row[2]:
+            if row is not None and row[0] == "paused" and row[2] and row[1] != MANUAL_PAUSE:
                 alerted = await periodic_failure(db, account["account_id"], row[1], detail)
             await db.commit()
             return alerted

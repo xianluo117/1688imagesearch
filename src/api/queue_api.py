@@ -159,6 +159,22 @@ async def save_account_note(account_id: str, body: AccountNoteRequest, request: 
     return {"account_id": account_id, "note": note}
 
 
+@operator_router.post("/api/v1/accounts/{account_id}/pause")
+async def pause_account_manually(account_id: str, request: Request):
+    database = request.app.state.database
+    if not await database.manual_pause_account(account_id):
+        raise HTTPException(404, detail="账号不存在或正在删除")
+    return await database.get_account_state(account_id)
+
+
+@operator_router.post("/api/v1/accounts/{account_id}/resume")
+async def resume_account_manually(account_id: str, request: Request):
+    database = request.app.state.database
+    if not await database.manual_resume_account(account_id):
+        raise HTTPException(404, detail="账号不存在或正在删除")
+    return await database.get_account_state(account_id)
+
+
 @router.post("/api/v2/sku-tasks", response_model=SkuTaskResponse, status_code=202)
 async def create_sku_task(body: ProductSkuRequest, request: Request, response: Response,
                           sku_client: str | None = Depends(authorize_sku)):

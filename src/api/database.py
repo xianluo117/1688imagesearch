@@ -291,8 +291,10 @@ class Database(QueueStoreMixin, AccountStoreMixin, AccountDeletionMixin, AlertSt
             if user_agent is not None:
                 await db.execute("UPDATE accounts SET user_agent=?, updated_at=? WHERE account_id=?", (user_agent, now, account_id))
             if confirmed_login:
-                await db.execute("UPDATE accounts SET state='normal', reason=NULL, until=NULL, updated_at=? WHERE account_id=?", (now, account_id))
-                await db.execute("UPDATE account_alert_cycles SET active=0, failures=0 WHERE account_id=?", (account_id,))
+                # A re-login fixes protection pauses, but must not undo an operator's manual pause.
+                cursor = await db.execute("UPDATE accounts SET state='normal', reason=NULL, until=NULL, updated_at=? WHERE account_id=? AND NOT (state='paused' AND COALESCE(reason,'')='MANUAL')", (now, account_id))
+                if cursor.rowcount:
+                    await db.execute("UPDATE account_alert_cycles SET active=0, failures=0 WHERE account_id=?", (account_id,))
             await db.commit()
             return version
 

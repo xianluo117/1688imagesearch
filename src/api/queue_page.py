@@ -367,6 +367,7 @@ const { $, esc, formatTime, apiFetch, showNotice, setAuthState } = Workspace;
 const STATUS_LABELS = { queued: '排队中', running: '执行中', succeeded: '成功', failed: '失败', cancelled: '已取消' };
 const KIND_LABELS = { upload: '图片上传', product: '商品搜索', sku: 'SKU 采集' };
 const SCHEDULER_LABELS = { running: '正常运行', normal: '正常运行', paused: '已暂停', stopped: '已停止', cooldown: '冷却中', stopping: '停止中' };
+const REASON_LABELS = { MANUAL: '手动暂停', RISK_CONTROL: '触发风控', LOGIN_REQUIRED: '需要重新登录', COOKIE_INVALID: 'Cookie 失效', MTOP_TOKEN_INVALID: '接口令牌失效' };
 const ACCOUNT_LABELS = { normal: '正常', active: '正常', ready: '就绪', paused: '已暂停', cooldown: '冷却中', deleting: '删除中', disabled: '已禁用' };
 
 let taskRows = [];
@@ -548,7 +549,14 @@ function createAccountEditor(account) {
   removeBtn.type = 'button';
   removeBtn.className = 'danger-outline sm';
   removeBtn.textContent = '删除账号';
-  head.append(identity, removeBtn);
+  const pauseBtn = document.createElement('button');
+  pauseBtn.type = 'button';
+  pauseBtn.className = 'secondary sm';
+  pauseBtn.textContent = '暂停账号';
+  const headActions = document.createElement('div');
+  headActions.className = 'account-row-actions';
+  headActions.append(pauseBtn, removeBtn);
+  head.append(identity, headActions);
 
   // Row 0: Note
   const noteRow = document.createElement('div');
@@ -662,7 +670,7 @@ function createAccountEditor(account) {
   card.append(head, noteRow, proxyRow, productRow, periodicRow);
 
   const editor = {
-    card, nameEl, idBadge, stateBadge, reasonEl, removeBtn,
+    card, nameEl, idBadge, stateBadge, reasonEl, removeBtn, pauseBtn, pauseBusy: false,
     notePreview, noteInput, noteSaveBtn, noteStatus, noteDirty: false, noteSaving: false,
     proxyInput, proxySaveBtn, proxyTestBtn, proxyStatus, proxyTestStatus,
     productInput, productBtn, productDetailsBtn, productStatus,
@@ -681,6 +689,26 @@ function createAccountEditor(account) {
     } catch (error) {
       showNotice(error.message, 'error');
       removeBtn.disabled = false;
+    }
+  };
+
+  pauseBtn.onclick = async () => {
+    const resume = pauseBtn.dataset.action === 'resume';
+    const name = account.display_name || account.account_id;
+    if (!confirm(resume
+      ? `确认恢复账号“${name}”？恢复后会重新参与任务分配。`
+      : `确认暂停账号“${name}”？暂停后不再分配新任务，定期探测不会自动恢复它，直到你手动恢复。`)) return;
+    editor.pauseBusy = true;
+    pauseBtn.disabled = true;
+    try {
+      await apiFetch(`/api/v1/accounts/${encodeURIComponent(account.account_id)}/${resume ? 'resume' : 'pause'}`, { method: 'POST' });
+      showNotice(resume ? `账号“${name}”已恢复` : `账号“${name}”已暂停`, 'success');
+      await refresh();
+    } catch (error) {
+      showNotice(error.message, 'error');
+    } finally {
+      editor.pauseBusy = false;
+      pauseBtn.disabled = editor.deleting;
     }
   };
 
@@ -883,10 +911,15 @@ function renderAccounts(accounts) {
     const stateCls = account.enabled === false ? 'disabled' : (account.state || 'normal');
     editor.stateBadge.className = `badge ${stateCls}`;
     editor.stateBadge.textContent = account.enabled === false ? '已禁用' : (ACCOUNT_LABELS[account.state] || account.state);
-    editor.reasonEl.textContent = account.reason ? `原因：${account.reason}` : '';
+    editor.reasonEl.textContent = account.reason ? `原因：${REASON_LABELS[account.reason] || account.reason}` : '';
 
     editor.deleting = account.state === 'deleting';
     editor.removeBtn.disabled = editor.deleting;
+    const canResume = account.state === 'paused' || account.state === 'cooldown';
+    editor.pauseBtn.dataset.action = canResume ? 'resume' : 'pause';
+    editor.pauseBtn.textContent = canResume ? '恢复账号' : '暂停账号';
+    editor.pauseBtn.className = canResume ? 'sm' : 'secondary sm';
+    if (!editor.pauseBusy) editor.pauseBtn.disabled = editor.deleting;
     editor.removeBtn.textContent = editor.deleting ? '删除中' : '删除账号';
 
     editor.noteInput.disabled = editor.deleting;
@@ -924,7 +957,9 @@ function renderAccounts(accounts) {
         editor.periodicStatus.className = editor.periodicEnabled ? 'status-text ok' : 'status-text';
       } else {
         editor.periodicStatus.textContent = editor.periodicEnabled
-          ? (account.state === 'paused' ? '定期测试已启用 · 暂停期间每 30 秒探测' : '定期测试已启用 · 等待账号暂停')
+          ? (account.state === 'paused'
+            ? (account.reason === 'MANUAL' ? '定期测试已启用 · 手动暂停中，不自动探测' : '定期测试已启用 · 暂停期间每 30 秒探测')
+            : '定期测试已启用 · 等待账号暂停')
           : '定期测试已停止';
         editor.periodicStatus.className = editor.periodicEnabled ? 'status-text ok' : 'status-text';
       }
