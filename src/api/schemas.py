@@ -17,6 +17,7 @@ class ProductTaskCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     upload_task_id: str = Field(min_length=1)
+    limit: int = Field(default=3, ge=1, le=10, strict=True)
 
 
 class UploadTaskCreated(BaseModel):
@@ -47,7 +48,7 @@ class ProductSearchResultPayload(BaseModel):
     search_page_url: str
     image_id: str
     found: int | None
-    products: list[ProductResult] = Field(max_length=3)
+    products: list[ProductResult] = Field(max_length=10)
 
 
 class UploadTaskStatusResponse(BaseModel):

@@ -232,7 +232,16 @@ class ImageSearchClient:
             if cancel_check and cancel_check():
                 raise TaskCancelledError("商品任务已取消")
             LOGGER.info("请求图搜首屏，尝试 %d/%d", attempt + 1, self.options.ready_retries + 1)
-            candidate = self.search_page(upload.image_id, 1)
+            try:
+                candidate = self.search_page(upload.image_id, 1)
+            except ProtocolError as exc:
+                # Right after upload MTOP may answer SUCCESS without an OFFER node yet;
+                # treat that as "not ready". Upstream MTOP/network errors still raise.
+                if type(exc) is not ProtocolError or attempt >= self.options.ready_retries:
+                    raise
+                pages_requested += 1
+                LOGGER.info("图搜首屏尚未就绪: %s", exc)
+                continue
             pages_requested += 1
             if cancel_check and cancel_check():
                 raise TaskCancelledError("商品任务已取消")

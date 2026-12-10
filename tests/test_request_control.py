@@ -171,8 +171,29 @@ class RequestControlTests(unittest.TestCase):
         client, session = self.mtop([refresh, Response()], control)
         client.request(REQUEST)
         self.assertEqual(control.permits, 2)
-        self.assertIsInstance(control.errors[0], TokenError)
+        # A refreshed token is a normal handshake, not an account fault; reporting
+        # it would pause the account and block the signed retry.
+        self.assertEqual(control.errors, [])
         self.assertNotEqual(session.calls[0][2]["params"]["sign"], session.calls[1][2]["params"]["sign"])
+
+    def test_token_error_without_refresh_is_reported(self):
+        control = Control()
+        client, session = self.mtop([Response(payload={"ret": ["FAIL_SYS_TOKEN_EXPIRED"]})], control)
+        with self.assertRaises(TokenError):
+            client.request(REQUEST)
+        self.assertEqual(len(session.calls), 1)
+        self.assertIsInstance(control.errors[0], TokenError)
+
+    def test_token_error_after_refresh_retry_is_reported(self):
+        control = Control()
+        def refresh(session):
+            session.cookies.set("_m_h5_tk", "new_99", domain=".1688.com")
+            return Response(payload={"ret": ["FAIL_SYS_TOKEN_EXPIRED"]})
+        client, session = self.mtop([refresh, Response(payload={"ret": ["FAIL_SYS_TOKEN_EXPIRED"]})], control)
+        with self.assertRaises(TokenError):
+            client.request(REQUEST)
+        self.assertEqual(len(session.calls), 2)
+        self.assertEqual(len(control.errors), 1)
 
     def test_mtop_rate_limit_reports_response_and_error_without_retry(self):
         control = Control()
@@ -204,6 +225,28 @@ class RequestControlTests(unittest.TestCase):
         result = client.search_image_id("image")
         self.assertEqual(result.pages_requested, 2)
         self.assertEqual(control.permits, 2)
+        self.assertEqual(len(session.calls), 2)
+
+    def test_image_polling_tolerates_missing_offer_node_then_ready(self):
+        control = Control()
+        ready = {"ret": ["SUCCESS"], "data": {"OFFER": {"items": [{"offerId": "123", "title": "test"}]}}}
+        not_ready = {"ret": ["SUCCESS"], "data": {}}
+        session = Session([Response(payload=not_ready), Response(payload=ready)])
+        cookies = [COOKIE, TOKEN, ImportedCookie("_m_h5_tk_enc", "synthetic", expires=4102444800)]
+        client = ImageSearchClient(cookie_records=cookies, session=session,
+                                   request_control=control, options=SearchOptions(request_interval=0))
+        result = client.search_image_id("image")
+        self.assertEqual(result.pages_requested, 2)
+        self.assertEqual([p.offer_id for p in result.products], ["123"])
+
+    def test_image_polling_missing_offer_node_exhausts_retries(self):
+        not_ready = {"ret": ["SUCCESS"], "data": {}}
+        session = Session([Response(payload=not_ready) for _ in range(2)])
+        cookies = [COOKIE, TOKEN, ImportedCookie("_m_h5_tk_enc", "synthetic", expires=4102444800)]
+        client = ImageSearchClient(cookie_records=cookies, session=session,
+                                   options=SearchOptions(request_interval=0, ready_retries=1))
+        with self.assertRaises(ProtocolError):
+            client.search_image_id("image")
         self.assertEqual(len(session.calls), 2)
 
     def test_sku_redirect_network_and_stream_retries(self):

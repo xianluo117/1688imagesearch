@@ -343,6 +343,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         require_api_key(x_api_key, resolved.search_api_key, scope="搜索")
         task_id, error_code = await database.create_product_task(
             body.upload_task_id,
+            limit=body.limit,
             max_active=resolved.max_queued_tasks,
             idempotency_key=idempotency_key(request),
             account_id=request.query_params.get("account_id"),

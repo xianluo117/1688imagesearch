@@ -295,12 +295,14 @@ class MtopClient:
                     self.response_hook(request, payload)
                 return payload
             except TokenError as exc:
-                notify(self.request_control, "observe_error", exc)
                 token_after = self._token_cookie()
                 if not token_retry_used and token_after and token_after != token_before:
+                    # Expected handshake: MTOP sets a fresh _m_h5_tk on the first call.
+                    # Reporting it would pause the account before the signed retry runs.
                     token_retry_used = True
                     LOGGER.info("MTOP Token 已刷新，正在重新签名重试")
                     continue
+                notify(self.request_control, "observe_error", exc)
                 raise
             except ProtocolError as exc:
                 notify(self.request_control, "observe_error", exc)

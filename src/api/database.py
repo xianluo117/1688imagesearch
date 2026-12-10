@@ -372,11 +372,15 @@ class Database(QueueStoreMixin, AccountStoreMixin, AccountDeletionMixin, AlertSt
         return task_id
 
     async def create_product_task(
-        self, upload_task_id: str, *, max_active: int | None = None,
+        self, upload_task_id: str, *, limit: int = 3, max_active: int | None = None,
         idempotency_key: str | None = None, account_id: str | None = None,
     ) -> tuple[str | None, str | None]:
+        # Default 3 stays out of the payload so existing idempotency keys keep matching.
+        payload = {"upload_task_id": upload_task_id}
+        if limit != 3:
+            payload["limit"] = limit
         return await self._enqueue(
-            "product", {"upload_task_id": upload_task_id}, max_active=max_active,
+            "product", payload, max_active=max_active,
             idempotency_key=idempotency_key, account_id=account_id,
         )
 

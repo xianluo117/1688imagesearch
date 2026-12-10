@@ -254,6 +254,43 @@ class UnifiedQueueApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(order, ["upload", "sku", "product"])
         self.assertIs(self.factory.call_args.kwargs["request_control"].guard, scheduler.guard)
 
+    async def test_product_task_limit_is_forwarded_and_validated(self):
+        await self.save_cookie()
+        scheduler = self.app.state.scheduler
+        seen = []
+
+        def upload(records, content, control, proxy_url=""):
+            return {"image_id": "image", "search_page_url": "https://example.com/search"}
+
+        def product(records, image_id, search_page_url, control, proxy_url="", limit=3):
+            seen.append(limit)
+            items = [{"image": None, "title": str(i), "price": None, "sale_quantity": None,
+                      "product_url": None} for i in range(limit)]
+            return {"image_id": image_id, "search_page_url": search_page_url, "found": 99, "products": items}
+
+        with patch("api.worker.download_image", AsyncMock(return_value=b"image")), patch.object(
+            scheduler.executor, "upload_sync", side_effect=upload
+        ), patch.object(scheduler.executor, "product_sync", side_effect=product):
+            uploaded = await self.client.post("/api/v1/upload-tasks", headers=HEADERS,
+                json={"image_url": "https://example.com/a.jpg"})
+            upload_id = uploaded.json()["task_id"]
+            await scheduler.wait_for_task(upload_id, timeout=3)
+            for bad in (0, 11, "5"):
+                response = await self.client.post("/api/v1/product-tasks", headers=HEADERS,
+                    json={"upload_task_id": upload_id, "limit": bad})
+                self.assertEqual(response.status_code, 422)
+            created = await self.client.post("/api/v1/product-tasks", headers=HEADERS,
+                json={"upload_task_id": upload_id, "limit": 10})
+            product_id = created.json()["task_id"]
+            await scheduler.wait_for_task(product_id, timeout=3)
+            status = await self.client.get("/api/v1/product-tasks/" + product_id, headers=HEADERS)
+            self.assertEqual(status.json()["status"], "succeeded")
+            self.assertEqual(len(status.json()["result"]["products"]), 10)
+            default = await self.client.post("/api/v1/product-tasks", headers=HEADERS,
+                json={"upload_task_id": upload_id})
+            await scheduler.wait_for_task(default.json()["task_id"], timeout=3)
+        self.assertEqual(seen, [10, 3])
+
     async def test_raw_persisted_price_and_nested_fields_roundtrip(self):
         from product_sku.models import ColorSizes, SizeDimension, Specification, SpecificationImage
         await self.save_cookie()

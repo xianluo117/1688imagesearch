@@ -27,14 +27,19 @@ def build_search_page_url(image_id: str) -> str:
     return f"https://air.1688.com/kapp/1688-search/pc-image-search/?{query}"
 
 
-def normalize_product_result(result: object, *, search_page_url: str) -> dict[str, object]:
+def normalize_product_result(result: object, *, search_page_url: str, limit: int = 3) -> dict[str, object]:
     products = [{"image": p.image_url, "title": p.title, "price": p.price,
                  "sale_quantity": p.sale_quantity, "product_url": p.link_url}
-                for p in result.products[:3]]
+                for p in result.products[:limit]]
     if not products:
         raise ProductsNotFoundError("图片搜索未返回商品")
     return {"search_page_url": search_page_url, "image_id": result.upload.image_id,
             "found": result.found, "products": products}
+
+
+def product_limit(payload: dict) -> int:
+    value = payload.get("limit", 3)
+    return value if type(value) is int and 1 <= value <= 10 else 3
 
 
 def classify_error(exc: Exception, *, task_kind: str) -> tuple[str, str]:
@@ -101,12 +106,14 @@ class QueueTaskExecutor:
             )
             uploaded = await run_sync(self.upload_sync, records, content, control, proxy_url)
             image_id, search_page_url = uploaded["image_id"], uploaded["search_page_url"]
-        return await run_sync(self.product_sync, records, image_id, search_page_url, control, proxy_url)
+        limit = product_limit(task.payload)
+        search = self.product_sync if limit == 3 else partial(self.product_sync, limit=limit)
+        return await run_sync(search, records, image_id, search_page_url, control, proxy_url)
 
-    def _image_client(self, records, control, proxy_url=""):
+    def _image_client(self, records, control, proxy_url="", limit=3):
         return ImageSearchClient(
             cookie_records=records,
-            options=SearchOptions(result_limit=3, ready_retries=self.settings.search_ready_retries,
+            options=SearchOptions(result_limit=limit, ready_retries=self.settings.search_ready_retries,
                                   request_interval=self.settings.search_ready_interval,
                                   max_image_bytes=self.settings.max_image_bytes),
             timeout=self.settings.search_http_timeout,
@@ -121,11 +128,11 @@ class QueueTaskExecutor:
         finally:
             client.session.close()
 
-    def product_sync(self, records, image_id, search_page_url, control, proxy_url=""):
-        client = self._image_client(records, control, proxy_url)
+    def product_sync(self, records, image_id, search_page_url, control, proxy_url="", limit=3):
+        client = self._image_client(records, control, proxy_url, limit)
         try:
             result = client.search_image_id(image_id)
-            return normalize_product_result(result, search_page_url=search_page_url)
+            return normalize_product_result(result, search_page_url=search_page_url, limit=limit)
         finally:
             client.session.close()
 
