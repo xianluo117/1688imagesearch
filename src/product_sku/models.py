@@ -22,6 +22,8 @@ class Sku:
     currency: str | None = None
     price_source: str | None = None
     price_basis: str | None = None
+    # 可订购库存（tradeModel.skuMap[].canBookCount）；未取到或有冲突为 None，表示未知。
+    stock: int | None = None
 
 
 @dataclass(frozen=True)

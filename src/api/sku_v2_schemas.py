@@ -65,6 +65,7 @@ class SkuV2(BaseModel):
     spec_id: str | None
     option_ids: list[str]
     price: PriceV2
+    stock: int | None = None
 
 
 class DataV2(BaseModel):

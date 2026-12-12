@@ -123,7 +123,7 @@ def convert_result(result: SkuResult) -> ProductSkuResponseV2:
             skus=[SkuV2(
                 sku_id=sku.sku_id, spec_id=sku.spec_id,
                 option_ids=[references[_identity(spec)] for spec in sku.specifications],
-                price=_price(sku),
+                price=_price(sku), stock=sku.stock,
             ) for sku in result.skus],
         ),
         meta=MetaV2(source=result.source, sku_count=len(result.skus),
