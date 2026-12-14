@@ -113,6 +113,14 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(page.products[0].offer_id, "456")
         self.assertTrue(page.products[0].is_ad)
 
+    def test_dj_jump_link_is_ad(self) -> None:
+        payload = {"data": {"OFFER": {"items": [
+            {"data": {"offerId": "1", "linkUrl": "https://dj.1688.com/ci_bb?a=1&e=xyz", "isAd": False}},
+            {"data": {"offerId": "2", "linkUrl": "https://detail.1688.com/offer/2.html"}},
+        ]}}}
+        page = parse_page(payload)
+        self.assertEqual([p.is_ad for p in page.products], [True, False])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -113,7 +113,8 @@ class QueueTaskExecutor:
     def _image_client(self, records, control, proxy_url="", limit=3):
         return ImageSearchClient(
             cookie_records=records,
-            options=SearchOptions(result_limit=limit, ready_retries=self.settings.search_ready_retries,
+            # 图搜结果去掉广告位（用户 2026-12-14）：先去广告再取前 limit 个，名额由普通商品补上
+            options=SearchOptions(result_limit=limit, exclude_ads=True, ready_retries=self.settings.search_ready_retries,
                                   request_interval=self.settings.search_ready_interval,
                                   max_image_bytes=self.settings.max_image_bytes),
             timeout=self.settings.search_http_timeout,

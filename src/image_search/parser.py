@@ -97,6 +97,13 @@ def _price(item: dict[str, Any]) -> str | None:
     return None if value is None else str(value)
 
 
+def is_ad_link(url: Any) -> bool:
+    if not isinstance(url, str):
+        return False
+    host = url.strip().split("://", 1)[-1].split("/", 1)[0].split("?", 1)[0].lower()
+    return host == "dj.1688.com"
+
+
 def normalize_product(item: dict[str, Any], *, include_raw: bool = False) -> Product | None:
     data = _as_dict(item.get("data")) or item
     offer_id = _first(data, "offerId", "id", "itemId")
@@ -105,10 +112,13 @@ def normalize_product(item: dict[str, Any], *, include_raw: bool = False) -> Pro
 
     shop_addition = _as_dict(data.get("shopAddition"))
     seller = _as_dict(data.get("seller"))
-    is_ad = bool(_to_bool(data.get("isAd")) or _to_bool(data.get("fmAd")) or _to_bool(item.get("isAd")))
+    link_url = _first(data, "linkUrl", "detailUrl", "offerUrl")
+    # 广告位：标记字段，或链接是 dj.1688.com 跳转（加密、拿不到商品 ID）
+    is_ad = bool(_to_bool(data.get("isAd")) or _to_bool(data.get("fmAd")) or _to_bool(item.get("isAd"))
+                 or is_ad_link(link_url))
     return Product(
         offer_id=str(offer_id),
-        link_url=_first(data, "linkUrl", "detailUrl", "offerUrl"),
+        link_url=link_url,
         image_url=_first(data, "offerPicUrl", "imageUrl", "picUrl"),
         title=_first(data, "title", "subject", "offerTitle"),
         price=_price(data),
