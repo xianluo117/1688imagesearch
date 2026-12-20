@@ -56,16 +56,29 @@ class ProductTitleTests(unittest.TestCase):
         detail["offerId"] = "123"
         self.assertIsNone(parse_detail(page(root), URL).title)
 
-    def test_v2_persistence_and_v1_unchanged(self):
+    def test_v2_and_v1_persistence(self):
         root = model_page()
-        root["result"]["global"]["globalData"]["model"]["offerDetail"]["subject"] = "中文商品"
+        root["result"]["global"]["globalData"]["model"]["offerDetail"]["subject"] = "  中文商品  "
         result = parse_detail(page(root), URL)
         restored = restore_result(result.to_dict())
         self.assertEqual(convert_result(restored).model_dump()["data"]["product"]["title"], "中文商品")
-        self.assertNotIn("title", ProductSkuResponse.model_validate(restored.to_dict()).model_dump())
+        v1 = ProductSkuResponse.model_validate(restored.to_dict()).model_dump(mode="json")
+        self.assertEqual(v1["title"], "中文商品")
+        self.assertEqual(v1["title"], convert_result(restored).data.product.title)
         old = result.to_dict()
         del old["title"]
         self.assertIsNone(convert_result(restore_result(old)).data.product.title)
+        legacy = ProductSkuResponse.model_validate(restore_result(old).to_dict()).model_dump(mode="json")
+        self.assertIn("title", legacy)
+        self.assertIsNone(legacy["title"])
+
+    def test_v1_missing_title_is_null(self):
+        root = model_page()
+        result = parse_detail(page(root), URL)
+        self.assertIsNone(result.title)
+        v1 = ProductSkuResponse.model_validate(restore_result(result.to_dict()).to_dict()).model_dump(mode="json")
+        self.assertIn("title", v1)
+        self.assertIsNone(v1["title"])
 
 
 if __name__ == "__main__":

@@ -251,6 +251,22 @@ class ProductSkuApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("seller_user_id", properties)
         self.assertIn("seller_member_id", properties)
 
+    async def test_v1_title_present_and_null(self):
+        await self.save_cookie()
+        for title in ("中文商品标题", None):
+            payload = result()
+            payload.title = title
+            self.fake.fetch.return_value = payload
+            response = await self.post()
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertIn("title", body)
+            self.assertEqual(body["title"], title)
+            self.assertEqual(body["skus"][0]["sku_id"], "123456")
+        properties = self.app.openapi()["components"]["schemas"]["ProductSkuResponse"]["properties"]
+        self.assertIn("title", properties)
+        self.assertNotIn("title", self.app.openapi()["components"]["schemas"]["ProductSkuResponse"].get("required", []))
+
     async def test_classified_failures_keep_result_and_warnings(self):
         await self.save_cookie()
         for status, code in (
