@@ -36,6 +36,8 @@ class ProductSkuResponse(BaseModel):
     specification_images: list[SpecificationImage] = Field(default_factory=list)
     sizes: list[SizeDimension] = Field(default_factory=list)
     color_sizes: list[ColorSizes] = Field(default_factory=list)
+    # Same cleaned SkuResult.title as v2 data.product.title; optional, appended only.
+    title: str | None = None
 
     @field_serializer("skus", mode="wrap")
     def serialize_sku_prices(self, skus, handler):
