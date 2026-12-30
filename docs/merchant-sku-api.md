@@ -1,5 +1,21 @@
 # 一次查询商家 ID、规格图片 URL 与 SKU ID API
 
+## v2 结构化商品详情（2026-12-30 新增）
+
+同步和异步结果共用以下 `data` 字段，请求不变。只读取已确认属于该商品的详情页数据，不增加请求。历史任务及页面缺失的值可能为 `null`，列表默认为 `[]`；`0` 和 `false` 是有效值。v1 保留原有字段和价格口径，共用的 SKU 行新增可选 `sale_count`。
+
+| 路径 | 新增内容 |
+|---|---|
+| `product` | `status` 是商品状态，区别于顶层查询状态；`offer_type`、`top_category_id`、`second_category_id`、`leaf_category_id`、`leaf_category_name`（ID 为字符串）；`create_date`、`modify_date`、`post_date`、`expire_date` 为 Unix 毫秒时间戳；`video_url`（优先 iOS，其次 Android）、`video_cover_url`、`cross_border_risk_passed`。 |
+| `seller` | `company_name`、`login_id`、`winport_url`、`card_type`、`repeat_rate_3m`、`service_score`（保留百分号、分等展示文本），以及 `is_tp`、`is_slsj`、`is_industry_seller`、`is_factory_dealer`、`is_ease_buy_dealer`。 |
+| `fulfillment` | `limit_time_day`（承诺天数）、`limit_time_desc`、`agree_delivery_hours`（协议小时数）、`expect_send_hour`（预计小时数）、`expect_time_desc`、`order_cnt_level_text`、`delivery_service_name`、`offer_supply`；`pre_sale_offer`、`pre_sell`、`only_n_processing_offer`、`stock_reserve_light_offer`、`stock_processing_light_offer`、`offer_support_online_trade`、`is_supply_stock_offer`、`is_supply_process_offer`、`is_cross_border_offer`、`fx_48h_pickup_assr`、`seven_days_refund`；保障服务名 `service_names[]`、安心购文案 `ease_buy_texts[]`。 |
+| `logistics` | `location`、`location_code`、`location_division_code`、`delivery_fee`（计费方式）、`total_cost`、`free_deliver_fee`、`marketing_free_postage`、`free_end_amount`（保留页面的 -1）、`official_logistics`、`logistics_text`。页面运费不是最终结算报价。 |
+| `packaging` | `unit_weight`（千克），`pieces[]` 包含可空的 `sku_id`、`weight`（克）、`length`、`width`、`height`、`volume`。不按数组位置推断 SKU。 |
+| `attributes[]` | 商品参数 `name`、`value`、`values[]`、`fid`（字符串），与规格选项分开。 |
+| `trade` | `begin_amount`、`can_booked_amount`、`unit`、`min_price`、`max_price`、`price_display`、`sku_trade_supported`、`support_one_piece_retail`、`has_promotion`；阶梯价 `current_prices[]` 含 `begin_amount`、`price`（原始价格字符串，不替代 SKU 报价）；`support_mix`、`mix_amount`、`mix_number`、`mix_one_for_sale`、`consign_offer`、`has_consign_price`、`support_distribution`。 |
+| `metrics` | `pay_order_30d`（近 30 日订单展示文本）、`sale_count`（商品销量）、`favor_count`、`uv_7d`、`good_rate`、`goods_grade`。 |
+| `skus[].sale_count` | 单 SKU 销量，独立于库存 `stock`；缺失、非法或同一 SKU 的多个值冲突时为 `null`。 |
+
 ## 详情图列表（2026-10-16 新增）
 
 默认随产品查询返回商品详情描述区域的图片链接，请求参数不变。

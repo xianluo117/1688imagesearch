@@ -14,6 +14,7 @@ from .size_summary import summarize_sizes
 from .quote_sources import collect_quotes
 from .main_images import main_gallery_images
 from .title import product_title
+from .details import extract_details
 
 FIELD = "pieceWeightScaleInfo"
 IDENTITY_KEYS = ("offerId", "productId", "itemId")
@@ -236,6 +237,7 @@ def _trade_skus(models: list[Any], product_id: str, images: OptionImages | None 
     spec_ids = SpecIds()
     prices = SkuPrices()
     stocks: dict[str, set[int | None]] = {}
+    sales: dict[str, set[int | None]] = {}
     quote_by_sku = quote_by_sku or {}
     for model in models:
         rows = _path(model, "tradeModel", "skuMap")
@@ -282,7 +284,8 @@ def _trade_skus(models: list[Any], product_id: str, images: OptionImages | None 
             sku = Sku(sku_id, [Specification(i, f"sku{i}", part, name)
                                for i, (part, name) in enumerate(zip(parts, names), 1)])
             spec_ids.add(sku_id, row.get("specId"))
-            stocks.setdefault(sku_id, set()).add(_stock(row.get("canBookCount")))
+            stocks.setdefault(sku_id, set()).add(_count(row.get("canBookCount")))
+            sales.setdefault(sku_id, set()).add(_count(row.get("saleCount")))
             prices.add(sku_id, row)
             prices.add_discount_quote(sku_id, row.get("discountPrice"))
             for quote in quote_by_sku.get(sku_id, []):
@@ -301,13 +304,17 @@ def _trade_skus(models: list[Any], product_id: str, images: OptionImages | None 
     warnings.update(spec_warnings)
     skus, price_warnings = prices.finish(skus)
     warnings.update(price_warnings)
-    skus = [replace(sku, stock=next(iter(values)) if len(values := stocks.get(sku.sku_id, {None})) == 1 else None)
+    skus = [replace(sku, stock=_unique(stocks[sku.sku_id]), sale_count=_unique(sales[sku.sku_id]))
             for sku in skus]
     return skus, sorted(warnings)
 
 
-def _stock(raw: Any) -> int | None:
-    """canBookCount 只接受非负整数（含纯数字字符串），其他形式视为未知。"""
+def _unique(values: set[int | None]) -> int | None:
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def _count(raw: Any) -> int | None:
+    """库存和销量只接受非负整数（含纯数字字符串），其他形式视为未知。"""
     if type(raw) is int:
         return raw if raw >= 0 else None
     if isinstance(raw, str) and re.fullmatch(r"[0-9]{1,12}", raw):
@@ -335,6 +342,7 @@ def parse_detail(text: str, url: str) -> SkuResult:
         sellers: list[dict] = []
         verified_roots: list[dict] = []
         arrays, unscoped = _arrays(roots, product_id, models, sellers, verified_roots)
+        extract_details(result, models, verified_roots)
         result.title = product_title(models, sellers, page, product_id)
         result.main_images = main_gallery_images(verified_roots, product_id)
         result.main_image = page.main_image(product_id) or next(iter(result.main_images), None)

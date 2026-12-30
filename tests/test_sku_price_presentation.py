@@ -79,5 +79,6 @@ class PricePresentationTests(unittest.TestCase):
     def test_v1_sku_schema_fields_remain_compatible(self):
         schema = ProductSkuResponse.model_json_schema(mode="serialization")
         sku_schema = schema["$defs"]["Sku"]
-        self.assertEqual(set(sku_schema["properties"]), {"sku_id", "specifications", "spec_id", "price", "currency", "price_source", "price_basis", "stock"})
+        self.assertEqual(set(sku_schema["properties"]), {"sku_id", "specifications", "spec_id", "price", "currency", "price_source", "price_basis", "stock", "sale_count"})
+        self.assertNotIn("sale_count", sku_schema["required"])
         self.assertEqual(sku_schema["properties"]["price"]["anyOf"], [{"type": "string"}, {"type": "null"}])

@@ -218,7 +218,9 @@ class ProductSkuApiV2Tests(unittest.IsolatedAsyncioTestCase):
         models = schema["components"]["schemas"]
         for model, fields in {
             "ProductSkuResponseV2": {"status", "data", "meta"},
-            "DataV2": {"product", "seller", "specifications", "size_summary", "skus"},
+            "DataV2": {"product", "seller", "specifications", "size_summary", "skus",
+                       "fulfillment", "logistics", "packaging", "attributes", "trade", "metrics"},
+            "SkuV2": {"sku_id", "spec_id", "option_ids", "price", "stock", "sale_count"},
             "DimensionV2": {"dimension_id", "position", "name", "role", "options"},
             "PriceV2": {"amount", "currency", "status", "source", "basis"},
             "MetaV2": {"schema_version", "source", "sku_count", "completeness", "reason", "warnings"},

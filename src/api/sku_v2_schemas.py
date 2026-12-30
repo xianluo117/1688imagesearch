@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from product_sku.models import Attribute, Fulfillment, Logistics, Metrics, Packaging, Trade
+
 
 class ProductV2(BaseModel):
     id: str
@@ -11,11 +13,35 @@ class ProductV2(BaseModel):
     main_images: list[str] = Field(default_factory=list)
     detail_images: list[str] = Field(default_factory=list)
     title: str | None = None
+    status: str | None = None
+    offer_type: str | None = None
+    top_category_id: str | None = None
+    second_category_id: str | None = None
+    leaf_category_id: str | None = None
+    leaf_category_name: str | None = None
+    create_date: int | None = None
+    modify_date: int | None = None
+    post_date: int | None = None
+    expire_date: int | None = None
+    video_url: str | None = None
+    video_cover_url: str | None = None
+    cross_border_risk_passed: bool | None = None
 
 
 class SellerV2(BaseModel):
     user_id: str | None
     member_id: str | None
+    company_name: str | None = None
+    login_id: str | None = None
+    winport_url: str | None = None
+    card_type: str | None = None
+    repeat_rate_3m: str | None = None
+    service_score: str | None = None
+    is_tp: bool | None = None
+    is_slsj: bool | None = None
+    is_industry_seller: bool | None = None
+    is_factory_dealer: bool | None = None
+    is_ease_buy_dealer: bool | None = None
 
 
 class OptionV2(BaseModel):
@@ -66,6 +92,7 @@ class SkuV2(BaseModel):
     option_ids: list[str]
     price: PriceV2
     stock: int | None = None
+    sale_count: int | None = None
 
 
 class DataV2(BaseModel):
@@ -74,6 +101,12 @@ class DataV2(BaseModel):
     specifications: list[DimensionV2]
     size_summary: SizeSummaryV2
     skus: list[SkuV2]
+    fulfillment: Fulfillment | None = None
+    logistics: Logistics | None = None
+    packaging: Packaging | None = None
+    attributes: list[Attribute] = Field(default_factory=list)
+    trade: Trade | None = None
+    metrics: Metrics | None = None
 
 
 class MetaV2(BaseModel):
